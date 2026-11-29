@@ -1413,7 +1413,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
                                 latency_map=None, http_latency_map=None, http_jitter_map=None,
                                 final_nodes=None, exit_ips_map=None):
     if not CF_ENABLED:
-        log("信息", "CF DNS 更新未启用")
+        log("信息", "DNS 更新未启用")
         return
     if target_count is None:
         target_count = DNS_UPDATE_TARGET_COUNT
@@ -1605,7 +1605,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
                 if attempt < DNS_UPDATE_MAX_RETRIES:
                     time.sleep(DNS_UPDATE_RETRY_DELAY)
                 else:
-                    final_error = f"Cloudflare DNS 更新失败，已重试 {DNS_UPDATE_MAX_RETRIES} 次，错误：{e}"
+                    final_error = f"DNS 更新失败，已重试 {DNS_UPDATE_MAX_RETRIES} 次，错误：{e}"
                     log("错误", final_error)
                     send_wxpusher_notification(content=final_error, summary="DNS 更新失败")
                     return False  # 彻底失败时汇报 False
@@ -1636,7 +1636,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
                 if attempt < DNS_UPDATE_MAX_RETRIES:
                     time.sleep(DNS_UPDATE_RETRY_DELAY)
                 else:
-                    final_error = f"Cloudflare TXT 记录更新失败，已重试 {DNS_UPDATE_MAX_RETRIES} 次，错误：{e}"
+                    final_error = f"TXT 记录更新失败，已重试 {DNS_UPDATE_MAX_RETRIES} 次，错误：{e}"
                     log("错误", final_error)
                     send_wxpusher_notification(content=final_error, summary="DNS 更新失败")
                     return False  # 彻底失败时汇报 False
@@ -1666,14 +1666,9 @@ def sync_to_github():
         log("信息", f"GitHub 同步 第 {attempt}/{GITHUB_SYNC_MAX_RETRIES} 次")
         try:
             cmd = interpreter + [script_path]
-            process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8", errors="replace",
-                creationflags=creationflags
-            )
+            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, encoding="utf-8", errors="replace",
+                           creationflags=creationflags)
             try:
                 stdout, stderr = process.communicate(timeout=GIT_SYNC_PROCESS_TIMEOUT)
                 if process.returncode == 0:
