@@ -16,6 +16,7 @@ import os
 import subprocess
 import shutil
 import json
+import html
 import asyncio
 import aiohttp
 import ipaddress
@@ -494,18 +495,20 @@ def release_single_instance():
 
 # ====================================================
 
-def send_tg_notification(content, summary):
+def send_tg_notification(content, summary, is_html=False):
     if not ENABLE_TG or not TG_BOT_TOKEN or not TG_CHAT_ID:
         return False
 
     try:
         tg_url = f"{TG_API_URL}/bot{TG_BOT_TOKEN}/sendMessage"
-        tg_text = f"*{summary}*\n\n{content}"
+        safe_summary = html.escape(str(summary), quote=False)
+        safe_content = str(content) if is_html else html.escape(str(content), quote=False)
+        tg_text = f"<b>{safe_summary}</b>\n\n{safe_content}"
 
         payload = {
             "chat_id": TG_CHAT_ID,
             "text": tg_text,
-            "parse_mode": "Markdown"
+            "parse_mode": "HTML"
         }
 
         headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": USER_AGENT}
@@ -517,13 +520,14 @@ def send_tg_notification(content, summary):
             timeout=(NOTIFY_CONNECT_TIMEOUT, NOTIFY_TIMEOUT)
         )
         if resp.status_code == 200:
-            print("Telegram 通知已发送")
+            log("信息", "Telegram 通知已发送")
             return True
         else:
-            print(f"Telegram 通知发送失败: {resp.status_code}")
+            resp_detail = (resp.text or "").strip().replace("\n", " ")[:300]
+            log("错误", f"Telegram 通知发送失败: {resp.status_code} {resp_detail}".strip())
             return False
     except Exception as e:
-        print(f"Telegram 通知异常: {e}")
+        log("错误", f"Telegram 通知异常: {e}")
         return False
 
 # 这一行极其重要：做个别名映射，这样底下原本调用微信发送的代码就全都不用改了！
@@ -1515,7 +1519,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
         log("信息", f"DNS 筛选：{len(full_bw_results)} → {len(dns_content_list)}（{filter_str}）")
     if not dns_content_list:
         if final_nodes:
-            print("未能从完整测速结果构建 DNS 列表，降级使用最终优选节点。")
+            log("警告", "未能从完整测速结果构建 DNS 列表，降级使用最终优选节点。")
             limited = list(final_nodes[:target_count])
             if record_type == "A":
                 dns_content_list = [n.split(':')[0] for n in limited]
@@ -1592,7 +1596,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
                     raise Exception(f"批量更新失败: {result.get('errors')}")
 
                 success_msg = f"Cloudflare DNS 批量更新成功！已将 {CF_DNS_RECORD_NAME} 指向 {len(dns_content_list)} 个 IP。"
-                print(success_msg)
+                log("信息", success_msg)
                 return len(dns_content_list)  # 返回实际成功提交的 IP 数量
 
             except Exception as e:
@@ -1623,7 +1627,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
                 result = batch_resp.json()
                 if not result.get('success'):
                     raise Exception(f"批量更新失败: {result.get('errors')}")
-                print(f"Cloudflare TXT 记录批量更新成功！共 {len(dns_content_list)} 条记录，每条内容为一个 IP:端口。")
+                log("信息", f"Cloudflare TXT 记录批量更新成功！共 {len(dns_content_list)} 条记录，每条内容为一个 IP:端口。")
                 return len(dns_content_list)  # 返回实际成功提交的 IP 数量
 
             except Exception as e:
@@ -1638,7 +1642,7 @@ def batch_update_cloudflare_dns(ip_list, ip_info=None, full_bw_results=None, tar
                     return False  # 彻底失败时汇报 False
 
 def sync_to_github():
-    print("\n[网络冷却] 测速结束，等待 10 秒释放系统底层 TCP 连接池...")
+    log("信息", "[网络冷却] 测速结束，等待 10 秒释放系统底层 TCP 连接池...")
     time.sleep(10)
     script_dir = os.path.dirname(os.path.abspath(__file__))
     if sys.platform == "win32":
@@ -1668,13 +1672,17 @@ def sync_to_github():
             try:
                 stdout, stderr = process.communicate(timeout=GIT_SYNC_PROCESS_TIMEOUT)
                 if process.returncode == 0:
-                    print("已自动推送到 GitHub。")
+                    log("信息", "已自动推送到 GitHub。")
                     # 强行把后台的 git 运行日志打印出来，让你看得明明白白
                     if stdout:
-                        print(stdout.strip())
+                        for out_line in stdout.strip().splitlines():
+                            if out_line.strip():
+                                log("信息", f"GitHub: {out_line.strip()}")
                     return True
                 else:
                     log("错误", f"GitHub 推送失败（退出码 {process.returncode}）")
+                    if stdout and stdout.strip():
+                        log("错误", f"GitHub stdout: {stdout.strip()}")
                     if stderr:
                         log("错误", f"GitHub stderr: {stderr.strip()}")
             except subprocess.TimeoutExpired:
@@ -1689,7 +1697,7 @@ def sync_to_github():
         content=f"GitHub 推送失败，已重试 {GITHUB_SYNC_MAX_RETRIES} 次，请检查网络或仓库状态。",
         summary="GitHub 推送失败"
     )
-    print(f"已尝试 {GITHUB_SYNC_MAX_RETRIES} 次推送，均失败，请检查网络或 GitHub 仓库状态。")
+    log("错误", f"已尝试 {GITHUB_SYNC_MAX_RETRIES} 次推送，均失败，请检查网络或 GitHub 仓库状态。")
     return False
 
 def write_ip_txt(final_nodes, output_file, header_enabled, header_lines, footer_enabled, footer_lines,
@@ -1973,18 +1981,18 @@ def main():
     if GITHUB_SYNC_MAX_RETRIES > 0:
         git_status = sync_to_github()
     else:
-        print("\n[GitHub 同步] 配置中已关闭 GitHub 推送 (重试次数设为 0)，主动跳过。")
+        log("信息", "[GitHub 同步] 配置中已关闭 GitHub 推送 (重试次数设为 0)，主动跳过。")
         git_status = None
 
     # ================= 新增：大满贯战报通知 =================
     # 智能拦截逻辑：只要明确返回了 False，才视为执行报错
-    is_git_failed = (git_status is False)
+    is_git_failed = (GITHUB_SYNC_MAX_RETRIES > 0) and (git_status is False)
     is_cf_failed = CF_ENABLED and (cf_status is False)
 
     if not is_cf_failed and not is_git_failed:
         summary_title = "✅ CFNB_AZURE 节点优选同步完成"
         if final_selected:
-            top_speed = speed_map.get(final_selected[0], 0)
+            top_speed = max((speed_map.get(n, 0) for n in final_selected), default=0)
 
             regions_list = []
             for node in final_selected:
@@ -1994,30 +2002,44 @@ def main():
                         regions_list.append(reg)
             regions_str = f"{'/'.join(regions_list)} " if regions_list else ""
 
-            # 动态生成战报内容
-            cf_text = f"🌐 *Cloudflare*：`{CF_DNS_RECORD_NAME}` 负载 {cf_status if type(cf_status) is int else len(ip_list)} 个优选 IP\n" if CF_ENABLED else "🌐 *Cloudflare*：(已跳过更新)\n"
-            gh_text = f"📦 *GitHub*：`ProxyIP_A` 已成功同步更新" if GITHUB_SYNC_MAX_RETRIES > 0 else "📦 *GitHub*：(已跳过同步)"
+            # 动态生成战报内容（严格区分 成功 / 跳过未执行 / 失败 三态，并对动态字段做 HTML 转义）
+            safe_cf_name = html.escape(str(CF_DNS_RECORD_NAME), quote=False)
+            safe_regions = html.escape(regions_str, quote=False)
+            if not CF_ENABLED:
+                cf_text = "🌐 <b>Cloudflare</b>：(已跳过更新)\n"
+            elif isinstance(cf_status, int) and not isinstance(cf_status, bool):
+                cf_text = f"🌐 <b>Cloudflare</b>：<code>{safe_cf_name}</code> 负载 {cf_status} 个优选 IP\n"
+            else:
+                cf_text = f"🌐 <b>Cloudflare</b>：<code>{safe_cf_name}</code> (未执行/已跳过)\n"
+
+            if GITHUB_SYNC_MAX_RETRIES <= 0:
+                gh_text = "📦 <b>GitHub</b>：(已跳过同步)"
+            elif git_status is True:
+                gh_text = "📦 <b>GitHub</b>：<code>ProxyIP_A</code> 已成功同步更新"
+            else:
+                gh_text = "📦 <b>GitHub</b>：<code>ProxyIP_A</code> (未执行/已跳过)"
 
             content = (
-                f"👉 *已提取节点*：{regions_str}前 {len(final_selected)} 名\n"
-                f"🚀 *最高速度*：{top_speed:.2f} Mbps\n"
+                f"👉 <b>已提取节点</b>：{safe_regions}前 {len(final_selected)} 名\n"
+                f"🚀 <b>最高速度</b>：{top_speed:.2f} Mbps\n"
                 f"{cf_text}"
                 f"{gh_text}"
             )
         else:
             content = "自动化任务执行完毕，但没有筛选出任何有效节点。"
 
-        is_sent = send_tg_notification(content, summary_title)
+        is_sent = send_tg_notification(content, summary_title, is_html=True)
         if is_sent:
-            print("\n[TG 通知] 成功战报已发送！")
+            log("信息", "[TG 通知] 成功战报已发送！")
         else:
-            print("\n[TG 通知] 战报发送失败，网络异常或超时！")
+            log("错误", "[TG 通知] 战报发送失败，请检查网络或上方响应日志！")
     else:
-        err_msg = "检测到启用的关键步骤执行失败：\n"
-        if is_cf_failed: err_msg += "❌ Cloudflare DNS 更新失败\n"
-        if is_git_failed: err_msg += "❌ GitHub 同步失败\n"
-        print(f"\n[TG 通知] {err_msg}已拦截取消成功战报。")
-        send_tg_notification(err_msg, "⚠️ CFNB 关键步骤失败")
+        failed_steps = []
+        if is_cf_failed:
+            failed_steps.append("Cloudflare DNS 更新失败")
+        if is_git_failed:
+            failed_steps.append("GitHub 同步失败")
+        log("警告", f"[TG 通知] 检测到关键步骤失败（{'，'.join(failed_steps)}），已拦截取消成功战报；详细报错已由对应步骤独立发送。")
     # ========================================================
 
 if __name__ == "__main__":
